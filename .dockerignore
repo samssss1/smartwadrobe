@@ -1,0 +1,11 @@
+.git
+.agents
+smartcabinet_app
+dev/data
+smartcabinet-api/vendor
+smartcabinet-api/node_modules
+smartcabinet-api/.env
+smartcabinet-api/database/*.sqlite
+smartcabinet-api/database/*.sqlite-*
+smartcabinet-api/storage/logs/*.log
+smartcabinet-api/bootstrap/cache/*.php

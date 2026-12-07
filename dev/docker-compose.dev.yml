@@ -1,0 +1,10 @@
+# Broker MQTT lokal untuk ngetes (sebelum VM siap).
+# Jalankan:  docker compose -f docker-compose.dev.yml up
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports:
+      - "1883:1883"   # MQTT biasa (Android/iOS/desktop, ESP)
+      - "9001:9001"   # WebSocket (Flutter web)
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro

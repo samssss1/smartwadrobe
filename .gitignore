@@ -1,0 +1,23 @@
+# Environment & Secrets (JANGAN pernah di-push ke GitHub)
+.env
+.env.*
+!.env.example
+!.env.vps.example
+
+# Local AI Skills & IDE configs
+.agents/
+.idea/
+.vscode/
+*.iml
+
+# Local Dev Volumes & OS files
+dev/data/
+.DS_Store
+Thumbs.db
+*.log
+
+# Local SQLite databases
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm

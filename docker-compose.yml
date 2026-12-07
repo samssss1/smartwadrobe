@@ -1,0 +1,152 @@
+# =========================================================================
+# TOPOLOGI VPS (3 NODE DOCKER) - SMARTCABINET
+# - Node 1 (node1-backend)  : Web App (Flutter Web) + Laravel API + MQTT Worker
+# - Node 2 (node2-database) : Database MySQL 8.4 (tanpa MongoDB)
+# - Node 3 (node3-mqtt & node3-backup) : Mosquitto Broker + Cron Backup MySQL
+# Jalankan di VPS nanti dengan: docker compose up -d --build
+# =========================================================================
+
+services:
+  # -----------------------------------------------------------------------
+  # NODE 1: WEB BACKEND (LARAVEL + FLUTTER WEB + MQTT SUBSCRIBER)
+  # -----------------------------------------------------------------------
+  node1-backend:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    container_name: smartcabinet-node1-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      APP_NAME: "Smart Wardrobe"
+      APP_ENV: production
+      APP_KEY: ${APP_KEY:-base64:O7YSpZjQ3I8bl2i9sryVyf/1KkvSEROmLI2S+AHNrUE=}
+      APP_DEBUG: "false"
+      APP_URL: http://${VPS_PUBLIC_HOST:-localhost}:8000
+      DB_CONNECTION: mysql
+      DB_HOST: node2-database
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE:-smartcabinet}
+      DB_USERNAME: ${DB_USERNAME:-smartcabinet}
+      DB_PASSWORD: ${DB_PASSWORD:-smartcabinet_secret}
+      CACHE_STORE: database
+      SESSION_DRIVER: database
+      QUEUE_CONNECTION: database
+      # === [TANDA ESP32] Sesuaikan variabel ini di VPS ===
+      MQTT_ENABLED: "true"
+      MQTT_HOST: node3-mqtt
+      MQTT_PUBLIC_HOST: ${VPS_PUBLIC_HOST:-}
+      MQTT_PORT: 1883
+      MQTT_WS_PORT: ${MQTT_WS_PORT:-9001}
+      MQTT_TLS: ${MQTT_TLS:-false}
+      MQTT_USERNAME: ${MQTT_USERNAME:-}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+      IOT_TOPIC_PREFIX: ${IOT_TOPIC_PREFIX:-smartwardrobe}
+      IOT_DEVICE_ID: ${IOT_DEVICE_ID:-device1}
+    volumes:
+      - avatars_data:/var/www/html/storage/app/public/avatars
+    depends_on:
+      node2-database:
+        condition: service_healthy
+      node3-mqtt:
+        condition: service_started
+    networks:
+      - webserver_net
+      - iot_net
+
+  # -----------------------------------------------------------------------
+  # NODE 2: DATABASE (MYSQL 8.4 - INTERNAL PRIVATE NETWORK)
+  # -----------------------------------------------------------------------
+  node2-database:
+    image: mysql:8.4
+    container_name: smartcabinet-node2-database
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root_secret}
+      MYSQL_DATABASE: ${DB_DATABASE:-smartcabinet}
+      MYSQL_USER: ${DB_USERNAME:-smartcabinet}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-smartcabinet_secret}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - webserver_net
+      - backup_net
+
+  # -----------------------------------------------------------------------
+  # NODE 3A: MQTT BROKER (MOSQUITTO)
+  # -----------------------------------------------------------------------
+  node3-mqtt:
+    image: eclipse-mosquitto:2
+    container_name: smartcabinet-node3-mqtt
+    restart: unless-stopped
+    ports:
+      - "1883:1883" # TCP MQTT (ESP32 & Android APK)
+      - "9001:9001" # WebSocket MQTT (Flutter Web)
+    volumes:
+      - ./dev/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto_data:/mosquitto/data
+    networks:
+      - iot_net
+
+  # -----------------------------------------------------------------------
+  # NODE 3B: CRON SCRIPT (MYSQL DATABASE BACKUP OTOMATIS)
+  # -----------------------------------------------------------------------
+  node3-backup:
+    image: mysql:8.4
+    container_name: smartcabinet-node3-backup
+    restart: unless-stopped
+    environment:
+      DB_HOST: node2-database
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE:-smartcabinet}
+      DB_USERNAME: ${DB_USERNAME:-smartcabinet}
+      DB_PASSWORD: ${DB_PASSWORD:-smartcabinet_secret}
+      BACKUP_INTERVAL_SECONDS: 21600 # Tiap 6 jam
+      BACKUP_RETENTION_DAYS: 7
+    volumes:
+      - ./docker/backup/backup-cron.sh:/usr/local/bin/backup-cron.sh:ro
+      - mysql_backups:/backups
+    entrypoint: ["/bin/sh", "-c", "tr -d '\\r' < /usr/local/bin/backup-cron.sh | /bin/sh"]
+    volumes:
+      - avatars_data:/var/www/html/storage/app/public/avatars
+    depends_on:
+      node2-database:
+        condition: service_healthy
+    networks:
+      - backup_net
+
+  # -----------------------------------------------------------------------
+  # OPSIONAL: CLOUDFLARE TUNNEL (AKTIF OTOMATIS DENGAN --profile tunnel)
+  # -----------------------------------------------------------------------
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: smartcabinet-cloudflared
+    restart: unless-stopped
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - node1-backend
+      - node3-mqtt
+    networks:
+      - webserver_net
+      - iot_net
+
+networks:
+  webserver_net:
+    driver: bridge
+  iot_net:
+    driver: bridge
+  backup_net:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  mosquitto_data:
+  mysql_backups:
+  avatars_data:
