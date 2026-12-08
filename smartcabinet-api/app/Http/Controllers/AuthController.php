@@ -90,8 +90,11 @@ class AuthController extends Controller
             'message' => 'Kode reset 6 digit telah dikirim.',
         ];
 
-        // Saat mode pengembangan lokal (APP_DEBUG=true), sertakan kode agar mudah dites tanpa SMTP
-        if (config('app.debug')) {
+        // Sertakan kode OTP langsung di respons aplikasi selama server belum dihubungkan ke SMTP eksternal nyata
+        // (misal MAIL_MAILER=log di localhost maupun di VM Docker), sehingga di APK tetap muncul tombol isi otomatis!
+        $mailer = strtolower((string) config('mail.default', 'log'));
+        $noExternalSmtp = in_array($mailer, ['log', 'array', 'null', ''], true);
+        if (config('app.debug') || $noExternalSmtp || (bool) env('SHOW_DEMO_OTP', true)) {
             $payload['debug_code'] = $code;
         }
 

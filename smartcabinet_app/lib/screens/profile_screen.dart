@@ -14,7 +14,6 @@ import '../providers/preferences_provider.dart';
 import '../services/camera_capture_helper.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/avatar.dart';
-import '../widgets/connection_dialog.dart';
 import '../widgets/language_sheet.dart';
 import '../widgets/liquid_glass_header.dart';
 import 'avatar_crop_screen.dart';
@@ -1397,11 +1396,6 @@ class _AccountMenuCard extends StatelessWidget {
         icon: Icons.notifications_none_rounded,
         label: s.notifications,
         onTap: () => HomeShell.selectTab(context, 2),
-      ),
-      _MenuRow(
-        icon: Icons.dns_outlined,
-        label: s.t('Koneksi Server (IP VM)', 'Server Connection (VM IP)'),
-        onTap: () => showConnectionDialog(context),
       ),
       _MenuRow(
         icon: Icons.help_outline_rounded,

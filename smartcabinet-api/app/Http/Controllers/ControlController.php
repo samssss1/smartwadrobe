@@ -13,10 +13,13 @@ class ControlController extends Controller
 
     private function recordFor($user): CabinetControl
     {
-        return CabinetControl::firstOrCreate(
+        // Gunakan status kontrol perangkat terbaru lintas sesi bila ada untuk device_id yang sama,
+        // atau buat record baru milik user ini agar selalu sinkron dengan laporan MQTT ESP32.
+        $deviceId = (string) config('iot.device_id', 'device1');
+        $ctrl = CabinetControl::firstOrCreate(
             ['user_id' => $user->id],
             [
-                'device_id' => (string) config('iot.device_id', 'device1'),
+                'device_id' => $deviceId,
                 'lamp'      => false,
                 'peltier'   => false,
                 'buzzer'    => false,
@@ -24,8 +27,19 @@ class ControlController extends Controller
                 'mode'      => 'manual',
             ]
         );
+
+        return $ctrl;
     }
 
+    /**
+     * Menghitung status efektif aktuator yang sedang menyala di lemari:
+     * - Jika mode 'manual': mengikuti status tersimpan di database.
+     * - Jika mode 'auto':
+     *     1) Bila ESP32 baru saja melaporkan status relai fisiknya lewat MQTT (<= 25 detik terakhir),
+     *        gunakan status fisik nyata dari laporan MQTT tersebut.
+     *     2) Bila ESP32 hanya mengirim pembacaan sensor (tanpa paket /status),
+     *        hitung status otomatis berdasarkan sensor terbaru & batas Pengaturan.
+     */
     private function effective(CabinetControl $ctrl, $user): array
     {
         $state = [
@@ -35,21 +49,35 @@ class ControlController extends Controller
             'fan'     => (bool) $ctrl->fan,
         ];
 
-        // Bila mode otomatis & broker MQTT belum aktif (lokal/API mode),
-        // hitung status otomatis berdasarkan pembacaan sensor & batas di database.
-        if ($ctrl->mode === 'auto' && ! config('iot.mqtt_enabled', false)) {
-            $r = SensorController::reading();
-            $t = SettingsController::thresholdsFor($user);
+        if ($ctrl->mode === 'auto') {
+            $latestMqttStatus = ActuatorLog::query()
+                ->where('device_id', $ctrl->device_id)
+                ->where('source', 'mqtt')
+                ->where('created_at', '>=', now()->subSeconds(25))
+                ->latest('id')
+                ->first();
 
-            // Lampu Pijar otomatis aktif bila suhu kabinet terlalu dingin (< batas - 8°C, min 20°C)
-            // atau saat pintu lemari terdeteksi dibuka oleh pemilik.
-            $coldThreshold = max(20, $t['temperature'] - 8);
-            $doorOpen = ! empty($r['door_open']);
+            if ($latestMqttStatus) {
+                $state = [
+                    'lamp'    => (bool) $latestMqttStatus->lamp,
+                    'peltier' => (bool) $latestMqttStatus->peltier,
+                    'buzzer'  => (bool) $latestMqttStatus->buzzer,
+                    'fan'     => (bool) $latestMqttStatus->fan,
+                ];
+            } else {
+                $r = SensorController::reading();
+                $t = SettingsController::thresholdsFor($user);
 
-            $state['lamp']    = ($r['temperature'] < $coldThreshold) || $doorOpen;
-            $state['peltier'] = $r['temperature'] > $t['temperature'];
-            $state['buzzer']  = $r['air_quality'] > $t['air_quality'];
-            $state['fan']     = $r['humidity'] > $t['humidity'];
+                // Lampu Pijar aktif bila suhu dalam lemari terlalu dingin (< batas - 8°C, min 20°C)
+                // atau saat pintu lemari dibuka.
+                $coldThreshold = max(20, $t['temperature'] - 8);
+                $doorOpen = ! empty($r['door_open']);
+
+                $state['lamp']    = ($r['temperature'] < $coldThreshold) || $doorOpen;
+                $state['peltier'] = $r['temperature'] > $t['temperature'];
+                $state['buzzer']  = $r['air_quality'] > $t['air_quality'];
+                $state['fan']     = $r['humidity'] > $t['humidity'];
+            }
         }
 
         return $state + ['mode' => $ctrl->mode];
@@ -83,7 +111,11 @@ class ControlController extends Controller
             'state' => ['required', 'boolean'],
         ]);
 
-        $ctrl->update([$device => (bool) $data['state']]);
+        $newState = (bool) $data['state'];
+
+        // Sinkronkan semua baris kontrol untuk device_id yang sama agar multi-sesi selalu selaras
+        CabinetControl::where('device_id', $ctrl->device_id)
+            ->update([$device => $newState]);
 
         $effective = $this->effective($ctrl->fresh(), $user);
 
@@ -96,13 +128,21 @@ class ControlController extends Controller
             'buzzer'    => $effective['buzzer'],
             'fan'       => $effective['fan'],
             'mode'      => $effective['mode'],
-            'payload'   => [$device => (bool) $data['state']],
+            'payload'   => [$device => $newState],
         ]);
 
-        // === [TANDA ESP32] Format JSON perintah kontrol ke ESP32 ===
+        // === [TANDA ESP32] Kirim status lengkap di mode manual agar relai fisik ESP32 100% sinkron ===
         IotConfigService::publish(
             (string) config('iot.topics.control'),
-            [$device => (bool) $data['state']]
+            [
+                'mode'    => 'manual',
+                'lamp'    => $effective['lamp'],
+                'peltier' => $effective['peltier'],
+                'fan'     => $effective['fan'],
+                'buzzer'  => $effective['buzzer'],
+                $device   => $newState,
+            ],
+            true
         );
 
         return response()->json($effective);
@@ -117,6 +157,8 @@ class ControlController extends Controller
         $user = $request->user();
         $ctrl = $this->recordFor($user);
 
+        // Saat berpindah dari Otomatis ke Manual, kunci status nyata relai saat ini
+        // ke dalam database DAN kirim langsung ke ESP32 agar tombol UI = kondisi fisik nyata!
         if ($data['mode'] === 'manual' && $ctrl->mode === 'auto') {
             $eff = $this->effective($ctrl, $user);
             $ctrl->fill([
@@ -130,7 +172,15 @@ class ControlController extends Controller
         $ctrl->mode = $data['mode'];
         $ctrl->save();
 
-        $effective = $this->effective($ctrl, $user);
+        CabinetControl::where('device_id', $ctrl->device_id)->update([
+            'mode'    => $ctrl->mode,
+            'lamp'    => (bool) $ctrl->lamp,
+            'peltier' => (bool) $ctrl->peltier,
+            'buzzer'  => (bool) $ctrl->buzzer,
+            'fan'     => (bool) $ctrl->fan,
+        ]);
+
+        $effective = $this->effective($ctrl->fresh(), $user);
         $thresholds = SettingsController::thresholdsFor($user);
 
         ActuatorLog::create([
@@ -142,18 +192,24 @@ class ControlController extends Controller
             'buzzer'    => $effective['buzzer'],
             'fan'       => $effective['fan'],
             'mode'      => $effective['mode'],
-            'payload'   => ['mode' => $data['mode']] + $thresholds,
+            'payload'   => ['mode' => $data['mode']] + $effective + $thresholds,
         ]);
 
-        // === [TANDA ESP32] Format JSON mode + batas otomatis ke ESP32 ===
+        // === [TANDA ESP32] Kirim mode BESERTA status seluruh relai agar tidak pernah terbalik saat pindah Auto -> Manual ===
+        $mqttPayload = [
+            'mode'    => $effective['mode'],
+            'lamp'    => $effective['lamp'],
+            'peltier' => $effective['peltier'],
+            'fan'     => $effective['fan'],
+            'buzzer'  => $effective['buzzer'],
+            'temp'    => $thresholds['temperature'],
+            'hum'     => $thresholds['humidity'],
+            'air'     => $thresholds['air_quality'],
+        ];
+
         IotConfigService::publish(
             (string) config('iot.topics.control'),
-            [
-                'mode' => $data['mode'],
-                'temp' => $thresholds['temperature'],
-                'hum'  => $thresholds['humidity'],
-                'air'  => $thresholds['air_quality'],
-            ],
+            $mqttPayload,
             true
         );
 

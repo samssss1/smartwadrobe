@@ -7,8 +7,8 @@ class ControlsState {
   /// Alias kompatibilitas mundur untuk kode/tes lama yang memakai 'led'.
   bool get led => lamp;
 
-  /// true = mode otomatis (Peltier, Buzzer, dan Exhaust Fan diatur sistem
-  /// berdasarkan batas di Pengaturan), false = mode manual.
+  /// true = mode otomatis (Lampu Pijar, Peltier, dan Exhaust Fan diatur sistem),
+  /// false = mode manual.
   final bool auto;
 
   const ControlsState({
@@ -20,12 +20,37 @@ class ControlsState {
     this.auto = false,
   }) : lamp = lamp ?? led;
 
+  static bool _asBool(dynamic v) {
+    if (v is bool) return v;
+    if (v is num) return v != 0;
+    if (v is String) {
+      final s = v.trim().toLowerCase();
+      return s == 'true' || s == '1' || s == 'on' || s == 'high' || s == 'nyala';
+    }
+    return false;
+  }
+
   factory ControlsState.fromJson(Map<String, dynamic> j) => ControlsState(
-        lamp: (j['lamp'] ?? j['led']) == true,
-        peltier: j['peltier'] == true,
-        buzzer: j['buzzer'] == true,
-        fan: j['fan'] == true,
-        auto: j['mode'] == 'auto',
+        lamp: _asBool(j['lamp'] ?? j['led']),
+        peltier: _asBool(j['peltier']),
+        buzzer: _asBool(j['buzzer']),
+        fan: _asBool(j['fan'] ?? j['exhaust']),
+        auto: '${j['mode'] ?? ''}'.trim().toLowerCase() == 'auto',
+      );
+
+  /// Menggabungkan pembaruan parsial dari MQTT `/status` tanpa mereset field yang tidak dikirim.
+  ControlsState mergeJson(Map<String, dynamic> j) => ControlsState(
+        lamp: (j.containsKey('lamp') || j.containsKey('led'))
+            ? _asBool(j['lamp'] ?? j['led'])
+            : lamp,
+        peltier: j.containsKey('peltier') ? _asBool(j['peltier']) : peltier,
+        buzzer: j.containsKey('buzzer') ? _asBool(j['buzzer']) : buzzer,
+        fan: (j.containsKey('fan') || j.containsKey('exhaust'))
+            ? _asBool(j['fan'] ?? j['exhaust'])
+            : fan,
+        auto: j.containsKey('mode')
+            ? '${j['mode']}'.trim().toLowerCase() == 'auto'
+            : auto,
       );
 
   bool operator [](String key) => switch (key) {

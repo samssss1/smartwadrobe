@@ -10,7 +10,6 @@ import '../providers/auth_provider.dart';
 import '../services/biometric_auth_service.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/avatar.dart';
-import '../widgets/connection_dialog.dart';
 import '../widgets/language_sheet.dart';
 import '../widgets/smart_wardrobe_logo.dart';
 import 'forgot_password_screen.dart';
@@ -299,35 +298,24 @@ class _AuthScreenState extends State<AuthScreen>
                   const SizedBox(height: 14),
                   _footer(p, s),
                   const SizedBox(height: 10),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(100),
-                    onTap: () => showConnectionDialog(context),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.verified_user_outlined,
+                        size: 14,
+                        color: p.muted,
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.dns_outlined,
-                            size: 13.5,
-                            color: p.muted,
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              '${s.secureConnection} • ${s.t('Atur IP Server', 'Server IP')}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 11.5, color: p.muted),
-                            ),
-                          ),
-                        ],
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          s.secureConnection,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: p.muted),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ],
               ),

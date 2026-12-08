@@ -19,6 +19,7 @@ class LiquidGlassPageLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final topInset = MediaQuery.viewPaddingOf(context).top;
     final contentTopPad = topInset + headerBaseHeight + 14.0;
 
@@ -30,6 +31,27 @@ class LiquidGlassPageLayout extends StatelessWidget {
             Positioned.fill(
               child: builder(context, contentTopPad),
             ),
+            if (topInset > 0)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: topInset + 8,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          p.bg.withValues(alpha: 0.86),
+                          p.bg.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               top: topInset + 8.0,
               left: 14,

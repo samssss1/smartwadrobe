@@ -274,16 +274,10 @@ class MqttService {
       'mode': mode,
     };
 
-    if (config.containsKey('temp')) {
-      payload['temp'] = config['temp'];
-    }
-
-    if (config.containsKey('hum')) {
-      payload['hum'] = config['hum'];
-    }
-
-    if (config.containsKey('air')) {
-      payload['air'] = config['air'];
+    for (final k in const ['temp', 'hum', 'air', 'lamp', 'peltier', 'fan', 'buzzer']) {
+      if (config.containsKey(k)) {
+        payload[k] = config[k];
+      }
     }
 
     return _publishJson(payload);

@@ -60,6 +60,27 @@ void main() {
       expect(state.isLocked('peltier'), isTrue);
       expect(state.isLocked('lamp'), isTrue);
       expect(state.isLocked('led'), isTrue);
+
+      // Pastikan format nilai 1/0 maupun ON/OFF dari ESP32 MQTT terbaca akurat tanpa terbalik
+      final fromHardware = ControlsState.fromJson({
+        'lamp': 1,
+        'peltier': 'OFF',
+        'fan': 'ON',
+        'buzzer': 0,
+        'mode': 'auto',
+      });
+      expect(fromHardware.lamp, isTrue);
+      expect(fromHardware.peltier, isFalse);
+      expect(fromHardware.fan, isTrue);
+      expect(fromHardware.buzzer, isFalse);
+      expect(fromHardware.auto, isTrue);
+
+      // Saat berpindah ke manual tanpa mengubah field relai, status relai tetap terjaga persis
+      final switchedToManual = fromHardware.mergeJson({'mode': 'manual'});
+      expect(switchedToManual.auto, isFalse);
+      expect(switchedToManual.lamp, isTrue);
+      expect(switchedToManual.peltier, isFalse);
+      expect(switchedToManual.fan, isTrue);
     });
 
     test('SettingsModel serialization should work', () {

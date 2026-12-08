@@ -16,6 +16,89 @@ class MqttSubscribe extends Command
 
     protected $description = 'Menerima data sensor & status aktuator dari MQTT (Node 3) lalu menyimpan ke MySQL (Node 2)';
 
+    private static function parseBool(mixed $value, bool $fallback = false): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value) || is_float($value)) {
+            return ((int) $value) !== 0;
+        }
+        if (is_string($value)) {
+            $norm = strtolower(trim($value));
+            if (in_array($norm, ['1', 'true', 'on', 'high', 'open', 'nyala', 'aktif'], true)) {
+                return true;
+            }
+            if (in_array($norm, ['0', 'false', 'off', 'low', 'close', 'mati'], true)) {
+                return false;
+            }
+        }
+        return $fallback;
+    }
+
+    private function syncActuatorPayload(string $deviceId, array $data): void
+    {
+        $hasActuatorKey = array_key_exists('lamp', $data)
+            || array_key_exists('led', $data)
+            || array_key_exists('peltier', $data)
+            || array_key_exists('fan', $data)
+            || array_key_exists('exhaust', $data)
+            || array_key_exists('buzzer', $data)
+            || array_key_exists('mode', $data);
+
+        if (! $hasActuatorKey) {
+            return;
+        }
+
+        $existing = CabinetControl::query()->where('device_id', $deviceId)->first();
+
+        $lamp = array_key_exists('lamp', $data)
+            ? self::parseBool($data['lamp'])
+            : (array_key_exists('led', $data)
+                ? self::parseBool($data['led'])
+                : (bool) ($existing?->lamp ?? false));
+
+        $peltier = array_key_exists('peltier', $data)
+            ? self::parseBool($data['peltier'])
+            : (bool) ($existing?->peltier ?? false);
+
+        $buzzer = array_key_exists('buzzer', $data)
+            ? self::parseBool($data['buzzer'])
+            : (bool) ($existing?->buzzer ?? false);
+
+        $fan = array_key_exists('fan', $data)
+            ? self::parseBool($data['fan'])
+            : (array_key_exists('exhaust', $data)
+                ? self::parseBool($data['exhaust'])
+                : (bool) ($existing?->fan ?? false));
+
+        $rawMode = isset($data['mode']) ? strtolower(trim((string) $data['mode'])) : null;
+        $mode = in_array($rawMode, ['auto', 'manual'], true)
+            ? $rawMode
+            : ($existing?->mode ?? 'manual');
+
+        CabinetControl::query()
+            ->where('device_id', $deviceId)
+            ->update([
+                'lamp'    => $lamp,
+                'peltier' => $peltier,
+                'buzzer'  => $buzzer,
+                'fan'     => $fan,
+                'mode'    => $mode,
+            ]);
+
+        ActuatorLog::create([
+            'device_id' => $deviceId,
+            'source'    => 'mqtt',
+            'lamp'      => $lamp,
+            'peltier'   => $peltier,
+            'buzzer'    => $buzzer,
+            'fan'       => $fan,
+            'mode'      => $mode,
+            'payload'   => $data,
+        ]);
+    }
+
     public function handle()
     {
         $host     = (string) config('iot.mqtt_host', 'localhost');
@@ -65,19 +148,18 @@ class MqttSubscribe extends Command
                         $hum  = $data['humidity'] ?? $data['hum'] ?? null;
                         $air  = $data['adc'] ?? $data['gas_adc'] ?? $data['gas'] ?? $data['air_quality'] ?? null;
 
-                        if ($temp === null || $hum === null || $air === null) {
-                            $this->warn("Data sensor tidak lengkap: {$message}");
-                            return;
+                        if ($temp !== null && $hum !== null && $air !== null) {
+                            SensorReading::create([
+                                'device_id'   => $deviceId,
+                                'temperature' => (float) $temp,
+                                'humidity'    => (float) $hum,
+                                'air_quality' => (float) $air,
+                            ]);
+                            $this->info("Sensor tersimpan: T={$temp}, H={$hum}, ADC={$air}");
                         }
 
-                        SensorReading::create([
-                            'device_id'   => $deviceId,
-                            'temperature' => (float) $temp,
-                            'humidity'    => (float) $hum,
-                            'air_quality' => (float) $air,
-                        ]);
-
-                        $this->info("Sensor tersimpan: T={$temp}, H={$hum}, A={$air}");
+                        // Jika ESP32 menyertakan status relai dalam paket telemetry yang sama, sinkronkan juga!
+                        $this->syncActuatorPayload($deviceId, $data);
                     } catch (Throwable $e) {
                         $this->error('Gagal menyimpan sensor: ' . $e->getMessage());
                     }
@@ -91,36 +173,7 @@ class MqttSubscribe extends Command
                             return;
                         }
 
-                        // === [TANDA ESP32] Mendukung key 'lamp'/'led', 'peltier', 'buzzer', 'fan', 'mode' ===
-                        $lamp    = (bool) ($data['lamp'] ?? $data['led'] ?? false);
-                        $peltier = (bool) ($data['peltier'] ?? false);
-                        $buzzer  = (bool) ($data['buzzer'] ?? false);
-                        $fan     = (bool) ($data['fan'] ?? false);
-                        $mode    = in_array(($data['mode'] ?? 'manual'), ['auto', 'manual'], true)
-                            ? $data['mode']
-                            : 'manual';
-
-                        CabinetControl::query()
-                            ->where('device_id', $deviceId)
-                            ->update([
-                                'lamp'    => $lamp,
-                                'peltier' => $peltier,
-                                'buzzer'  => $buzzer,
-                                'fan'     => $fan,
-                                'mode'    => $mode,
-                            ]);
-
-                        ActuatorLog::create([
-                            'device_id' => $deviceId,
-                            'source'    => 'mqtt',
-                            'lamp'      => $lamp,
-                            'peltier'   => $peltier,
-                            'buzzer'    => $buzzer,
-                            'fan'       => $fan,
-                            'mode'      => $mode,
-                            'payload'   => $data,
-                        ]);
-
+                        $this->syncActuatorPayload($deviceId, $data);
                         $this->info("Status aktuator tercatat: {$message}");
                     } catch (Throwable $e) {
                         $this->error('Gagal mencatat status aktuator: ' . $e->getMessage());

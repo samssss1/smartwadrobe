@@ -131,6 +131,8 @@ class DashboardProvider extends ChangeNotifier {
     notifyListeners();
 
     if (mqttMode) {
+      // Ambil status kontrol & sensor awal dari Laravel terlebih dahulu agar tidak mulai dari kosong/terbalik
+      _poll();
       _startMqtt();
     } else {
       _poll();
@@ -179,7 +181,9 @@ class DashboardProvider extends ChangeNotifier {
       onStatus: (j) {
         if (_disposed) return;
 
-        controls = ControlsState.fromJson(j);
+        if (_toggling == 0) {
+          controls = controls.mergeJson(j);
+        }
 
         notifyListeners();
       },
@@ -399,43 +403,27 @@ class DashboardProvider extends ChangeNotifier {
   Future<void> toggle(String device, bool value) async {
     if (controls.isLocked(device)) return;
 
-    if (mqttMode) {
-      final m = _mqtt;
-
-      if (m == null || !m.sendCommand(device, value)) {
-        error = 'Tidak terhubung ke broker MQTT.';
+    final token = _auth.token;
+    if (token == null) {
+      if (mqttMode) {
+        _mqtt?.sendCommand(device, value);
+        controls = controls.copyWith(device, value);
         notifyListeners();
-        return;
       }
-
-      controls = controls.copyWith(device, value);
-
-      error = null;
-
-      notifyListeners();
-
       return;
     }
 
-    final token = _auth.token;
-
-    if (token == null) return;
-
     final previous = controls;
-
     controls = controls.copyWith(device, value);
-
     _toggling++;
-
     notifyListeners();
 
     try {
-      controls = await _api.setControl(
-        token,
-        device,
-        value,
-      );
-
+      // Gunakan Laravel API sebagai sumber kebenaran tunggal (otomatis menyimpan ke DB & publish ke MQTT VM)
+      controls = await _api.setControl(token, device, value);
+      if (mqttMode && _mqtt?.isConnected == true) {
+        _mqtt?.sendCommand(device, controls[device]);
+      }
       error = null;
     } on ApiException catch (e) {
       controls = previous;
@@ -451,39 +439,34 @@ class DashboardProvider extends ChangeNotifier {
   // =====================================================
 
   Future<void> setMode(bool auto) async {
-    if (mqttMode) {
-      final m = _mqtt;
-
-      if (m == null || !m.sendConfig(_config(auto))) {
-        error = 'Tidak terhubung ke broker MQTT.';
+    final token = _auth.token;
+    if (token == null) {
+      if (mqttMode) {
+        _mqtt?.sendConfig(_config(auto));
+        controls = controls.withMode(auto);
         notifyListeners();
-        return;
       }
-
-      controls = controls.withMode(auto);
-
-      error = null;
-
-      notifyListeners();
-
       return;
     }
 
-    final token = _auth.token;
-
-    if (token == null) return;
-
     final previous = controls;
-
     controls = controls.withMode(auto);
-
     _toggling++;
-
     notifyListeners();
 
     try {
-      controls = await _api.setMode(token, auto);
-
+      // Backend mengunci status nyata relai saat ini & mem-publish mode + status seluruh relai ke ESP32
+      final synced = await _api.setMode(token, auto);
+      controls = synced;
+      if (mqttMode && _mqtt?.isConnected == true) {
+        _mqtt?.sendConfig({
+          ..._config(auto),
+          'lamp': synced.lamp,
+          'peltier': synced.peltier,
+          'fan': synced.fan,
+          'buzzer': synced.buzzer,
+        });
+      }
       error = null;
     } on ApiException catch (e) {
       controls = previous;

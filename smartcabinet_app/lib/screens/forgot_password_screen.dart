@@ -374,12 +374,17 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 children: [
                   Icon(Icons.developer_mode_rounded, size: 16, color: p.accentText),
                   const SizedBox(width: 8),
-                  Text(
-                    'Demo OTP: $_debugCode (ketuk untuk isi otomatis)',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: p.accentText,
+                  Flexible(
+                    child: Text(
+                      s.t(
+                        'Kode OTP: $_debugCode (ketuk untuk isi otomatis)',
+                        'OTP Code: $_debugCode (tap to auto-fill)',
+                      ),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: p.accentText,
+                      ),
                     ),
                   ),
                 ],

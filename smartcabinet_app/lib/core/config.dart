@@ -69,8 +69,28 @@ class AppConfig {
   static String get onlineTopic => _onlineTopic;
   static String get controlTopic => _controlTopic;
 
-  static bool get mqttReady =>
-      _mqttEnabled && _mqttHost.trim().isNotEmpty;
+  static bool _isPrivateOrLocalHost(String host) {
+    final h = host.trim().toLowerCase();
+    if (h.isEmpty || h == 'localhost' || h == '127.0.0.1' || h == 'node3-mqtt') {
+      return true;
+    }
+    if (h.startsWith('10.') || h.startsWith('192.168.')) return true;
+    final m172 = RegExp(r'^172\.(1[6-9]|2[0-9]|3[0-1])\.').hasMatch(h);
+    return m172;
+  }
+
+  /// Bila aplikasi terhubung ke API publik HTTPS (Cloudflare Tunnel),
+  /// jangan menembak IP broker MQTT privat/lokal langsung dari HP (mis. 10.x / 192.168.x),
+  /// melainkan gunakan jembatan HTTPS API Laravel agar 100% stabil & sinkron seperti localhost!
+  static bool get mqttReady {
+    if (!_mqttEnabled) return false;
+    final host = _mqttHost.trim();
+    if (host.isEmpty) return false;
+    if (baseUrl.startsWith('https://') && (!_mqttTls || _isPrivateOrLocalHost(host))) {
+      return false;
+    }
+    return true;
+  }
 
   /// Web menggunakan WebSocket port (default 9001).
   /// Perangkat non-web menggunakan MQTT TCP port (default 1883 / 8883).
